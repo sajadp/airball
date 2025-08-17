@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl">
+<head>
+  <meta charset="UTF-8">
+  <title>AirBall - بازی کنترل با دست</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <style>
+    :root{
+      --bg:#0f172a; --panel:#111827; --muted:#94a3b8; --accent:#22c55e; --accent-2:#3b82f6; --danger:#ef4444;
+      --btn-text:#052e12;
+    }
+    *{box-sizing:border-box}
+    body{margin:0;font-family:system-ui,-apple-system,Segoe UI,Roboto,Helvetica,Arial;background:var(--bg);color:#fff;display:flex;justify-content:center;align-items:center;min-height:100vh}
+    #gameWrap{position:relative;width:100%;max-width:520px;aspect-ratio:3/4;background:#0b1220;border:1px solid rgba(255,255,255,.08);border-radius:16px;overflow:hidden}
+    canvas{position:absolute;inset:0;width:100%;height:100%}
+    #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;transform:scaleX(-1);opacity:.18;z-index:0}
+
+    #score{position:absolute;top:10px;left:12px;font-size:20px;z-index:5;background:rgba(0,0,0,.35);padding:6px 10px;border-radius:12px}
+    #lives{position:absolute;top:10px;right:12px;font-size:18px;z-index:5;background:rgba(0,0,0,.35);padding:6px 10px;border-radius:12px}
+
+    .overlay{position:absolute;inset:0;z-index:10;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:12px;background:#0b1220d9;backdrop-filter:blur(8px)}
+    .card{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.08);padding:16px 18px;border-radius:16px;display:flex;flex-direction:column;gap:10px;min-width:70%}
+    h1,h2{margin:0}
+    h1{font-size:22px}
+    label{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:8px}
+    input[type="text"]{width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:#0f172a;color:#e5e7eb}
+    .row{display:flex;gap:10px;flex-wrap:wrap}
+
+    button{appearance:none;border:none;padding:10px 14px;border-radius:12px;font-weight:700;cursor:pointer;transition:transform .05s ease;background:#1f2937;color:#e5e7eb;border:1px solid rgba(255,255,255,.08)}
+    button:active{transform:scale(.985)}
+    .primary{background:var(--accent);color:var(--btn-text)}
+    .secondary{background:var(--accent-2);color:#fff}
+    .danger{background:#1f2937;color:#fecaca;border-color:rgba(239,68,68,.35)}
+
+    #gameOver{display:none}
+    #ad{position:absolute;bottom:6px;left:0;right:0;text-align:center;font-size:12px;color:var(--muted);z-index:6}
+  </style>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+</head>
+<body>
+  <div id="gameWrap">
+    <video id="video" playsinline autoplay muted></video>
+    <canvas id="gameCanvas"></canvas>
+    <div id="score">0</div>
+    <div id="lives">❤️❤️❤️</div>
+
+    <div id="start" class="overlay">
+      <div class="card">
+        <h1>AirBall ✨</h1>
+        <div class="row">
+          <input id="username" type="text" placeholder="اسم شما" />
+        </div>
+        <label><input id="useCamera" type="checkbox" checked> استفاده از دوربین (کنترل با دست)</label>
+        <div class="row">
+          <button id="startBtn" class="primary">شروع بازی</button>
+        </div>
+      </div>
+      <div id="ad">🎯 برای بازی‌ها و چالش‌های بیشتر، فالو کن: <a href="https://instagram.com/sajad_parvaneh" target="_blank"><strong>@sajad_parvaneh</strong></a></div>
+    </div>
+
+    <div id="gameOver" class="overlay">
+      <div class="card">
+        <h2 id="finalScore">رکورد شما: 0</h2>
+        <div id="rankLine" style="font-size:14px;color:#c7d2fe"></div>
+        <div id="bestScore" style="font-size:13px;color:var(--muted)"></div>
+        <div class="row">
+          <button id="shareBtn" class="secondary">📤 اشتراک‌گذاری رکورد</button>
+          <button id="retryBtn" class="primary">بازی دوباره</button>
+        </div>
+      </div>
+      <div id="ad">🎯 ساخته شده با ❤️ در <a href="https://instagram.com/sajad_parvaneh" target="_blank">استودیو و آکادمی سجاد پروانه</a></div>
+    </div>
+  </div>
+
+  <script>
+    const BRAND = 'https://instagram.com/sajad_parvaneh';
+    const canvas=document.getElementById('gameCanvas');
+    const ctx=canvas.getContext('2d');
+    function fit(){canvas.width=canvas.clientWidth;canvas.height=canvas.clientHeight}
+    fit();addEventListener('resize',fit);
+
+    const startEl=document.getElementById('start');
+    const gameOverEl=document.getElementById('gameOver');
+    const usernameEl=document.getElementById('username');
+    const startBtn=document.getElementById('startBtn');
+    const retryBtn=document.getElementById('retryBtn');
+    const scoreEl=document.getElementById('score');
+    const finalScoreEl=document.getElementById('finalScore');
+    const rankLineEl=document.getElementById('rankLine');
+    const bestScoreEl=document.getElementById('bestScore');
+    const shareBtn=document.getElementById('shareBtn');
+    const useCameraEl=document.getElementById('useCamera');
+    const video=document.getElementById('video');
+    const livesEl=document.getElementById('lives');
+
+    let playing=false, score=0, best=Number(localStorage.getItem('airball_best')||0);
+    const ball={x:100,y:200,r:14,vy:0,targetY:200,tail:[]};
+    let hands=null, cam=null;
+
+    function getRank(score){
+      if(score<5) return {name:'نوپای نئونی', emoji:'✨'};
+      if(score<10) return {name:'اشاره‌گر چالاک', emoji:'🖐️'};
+      if(score<20) return {name:'نئون‌سوار', emoji:'🛹'};
+      if(score<35) return {name:'نینجای هوا', emoji:'🥷'};
+      if(score<50) return {name:'پادشاه گیت‌ها', emoji:'👑'};
+      return {name:'افسانه‌ی AirBall', emoji:'🐉'};
+    }
+
+    function reset(){
+      score=0;scoreEl.textContent=0;playing=true;
+      ball.x=100;ball.y=canvas.height/2;ball.vy=0;ball.targetY=ball.y;ball.tail=[];
+    }
+
+    function sharePoster(){
+      const name=usernameEl.value||'بازیکن';
+      const off=document.createElement('canvas'); off.width=1080; off.height=1920;
+      const c=off.getContext('2d');
+      c.fillStyle='#0f172a'; c.fillRect(0,0,1080,1920);
+      c.fillStyle='#22c55e'; c.font='bold 92px system-ui'; c.fillText('AirBall',60,140);
+      c.fillStyle='#fff'; c.font='bold 72px system-ui'; c.fillText(`${score}`,60,300);
+      c.fillStyle='#c7d2fe'; c.font='bold 48px system-ui'; c.fillText(getRank(score).emoji+' '+getRank(score).name,60,380);
+      c.fillStyle='#94a3b8'; c.font='32px system-ui'; c.fillText(`ساخته شده با ❤️ در ${BRAND}`,60,1860);
+      const url=off.toDataURL('image/png');
+      const a=document.createElement('a'); a.href=url; a.download='airball_record.png'; a.click();
+    }
+
+    shareBtn.addEventListener('click',sharePoster);
+
+    startBtn.addEventListener('click',async()=>{
+      startEl.style.display='none';
+      reset();
+      if(useCameraEl.checked){
+        hands=new Hands({locateFile:(file)=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`});
+        hands.setOptions({maxNumHands:1,minDetectionConfidence:0.7,minTrackingConfidence:0.5});
+        hands.onResults(results=>{if(results.multiHandLandmarks&&results.multiHandLandmarks[0]){
+          const y=results.multiHandLandmarks[0][8].y*canvas.height;
+          ball.targetY=y;
+        }});
+        cam=new Camera(video,{onFrame:async()=>{await hands.send({image:video})},width:canvas.width,height:canvas.height});
+        cam.start();
+      }
+      playing=true;
+      requestAnimationFrame(gameLoop);
+    });
+
+    retryBtn.addEventListener('click',()=>{gameOverEl.style.display='none';startEl.style.display='flex'});
+
+    function gameLoop(){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if(playing){
+        ball.vy+=(ball.targetY-ball.y)*0.15;
+        ball.y+=ball.vy; ball.vy*=0.85;
+        ctx.fillStyle='#22c55e'; ctx.beginPath(); ctx.arc(ball.x,ball.y,ball.r,0,2*Math.PI); ctx.fill();
+        score++; scoreEl.textContent=score;
+        requestAnimationFrame(gameLoop);
+      }
+    }
+  </script>
+</body>
+</html>
